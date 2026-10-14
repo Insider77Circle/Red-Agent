@@ -4,9 +4,9 @@
 
 
 
-<p align="center">   <img src="banner.svg" alt="RED-AGENT" width="100%"/> </p>  # RedAgent 🤖🔒 > Talk to your proxies. They're listening. RedAgent is a proxy command center you drive with plain English. "Build me a 3-hop chain through Europe" → it discovers proxies, audits them for DNS leaks and TLS interception, builds the chain, and hands you a proxychains config. No flag-memorizing. ```bash git clone https://github.com/Insider77Circle/Red-Agent.git && cd Red-Agent pip install -r requirements.txt cp .env.example .env   # add your DeepSeek API key python main.py ``` Then: `"Find me fast proxies and check for DNS leaks"`  ## 🎯 Why RedAgent?
+<p align="center">   <img src="banner.svg" alt="RED-AGENT" width="100%"/> </p>  # Red-Agent 🤖🔒 > Talk to your proxies. They're listening. Red-Agent is a proxy command center you drive with plain English. "Build me a 3-hop chain through Europe" → it discovers proxies, audits them for DNS leaks and TLS interception, builds the chain, and hands you a proxychains config. No flag-memorizing. ```bas-h git clone https://github.com/Insider77Circle/Red-Agent.git && cd Red-Agent pip install -r requirements.txt cp .env.example .env   # add your DeepSeek API key python main.py ``` Then: `"Find me fast proxies and check for DNS leaks"`  ## 🎯 Why Red-Agent?
 
-Traditional proxy management requires memorizing complex commands and manual configuration. RedAgent revolutionizes this by:
+Traditional proxy management requires memorizing complex commands and manual configuration. Red-Agent revolutionizes this by:
 
 - **Understanding intent** through natural language
 - **Automating tedious tasks** like proxy discovery and testing
@@ -119,7 +119,7 @@ proxychains python scanner.py
 ## 📁 Project Structure
 
 ```
-RedAgent/
+Red-Agent/
 ├── main.py                 # Entry point with CLI interface
 ├── requirements.txt        # Python dependencies
 ├── .env.example           # Environment template
@@ -205,7 +205,7 @@ DEEPSEEK_API_KEY=your_api_key_here
 ```
 
 ### Proxy Sources
-RedAgent supports multiple proxy sources:
+Red-Agent supports multiple proxy sources:
 - **ProxyScrape API**: Free public proxies
 - **Geonode API**: Detailed proxy metadata
 - **Manual Addition**: Add custom proxies individually or in bulk
@@ -232,7 +232,7 @@ RedAgent supports multiple proxy sources:
 
 ## ⚠️ Security Considerations
 
-### ✅ What RedAgent Does Well
+### ✅ What Red-Agent Does Well
 - **Active Verification**: Tests proxies before use
 - **Transparency**: Shows exactly what tests are run
 - **Warning System**: Alerts about potential security issues
@@ -287,9 +287,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **Discussions**: [GitHub Discussions](https://github.com/Insider77Circle/Red-Agent/discussions)
 - **Documentation**: [Wiki](https://github.com/Insider77Circle/Red-Agent/wiki)
 
-## 🌟 Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=Insider77Circle/Red-Agent&type=Date)](https://star-history.com/#Insider77Circle/Red-Agent&Date)
+
 
 ---
 
@@ -303,7 +302,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 Security for the agent layer, not the model layer. More from the lab:
 
 | Repo | What it does |
-|---|---|
+
 | [Red-Agent](https://github.com/Insider77Circle/Red-Agent) | AI-powered proxy command center — natural-language red-team operations |
 | [AI-PASSWORD-TESTING-AGENT](https://github.com/Insider77Circle/AI-PASSWORD-TESTING-AGENT) | AI-driven password strength testing and vulnerability research |
 | [Ghost-Reaper](https://github.com/Insider77Circle/Ghost-Reaper) | AI-powered full-spectrum passive threat detection |
