@@ -121,7 +121,9 @@ proxychains python scanner.py
 ```
 Red-Agent/
 ├── main.py                 # Entry point with CLI interface
+├── mcp_server.py           # MCP server exposing all tools (see MCP.md)
 ├── requirements.txt        # Python dependencies
+├── tests/                  # Pytest suite (python -m pytest tests/)
 ├── .env.example           # Environment template
 ├── agent/                 # AI chat session management
 │   ├── chat.py           # Chat session handler
@@ -217,18 +219,28 @@ Red-Agent supports multiple proxy sources:
 
 ## 📈 Performance Metrics
 
-```
-┌─────────────────────────────────────┐
-│        Proxy Performance            │
-├─────────────┬─────────────┬─────────┤
-│   Metric    │   Average   │  Goal   │
-├─────────────┼─────────────┼─────────┤
-│ Latency     │   142ms     │ <200ms  │
-│ Success Rate│    94%      │  >90%   │
-│ Anonymity   │    Elite    │  Elite  │
-│ Uptime      │    98%      │  >95%   │
-└─────────────┴─────────────┴─────────┘
-```
+RedAgent does not publish benchmark numbers — and you should be suspicious of
+any proxy tool that does. Proxy performance depends entirely on which proxies
+are in *your* pool, so a fixed "average" measured on someone else's pool would
+tell you nothing about yours. Instead, every metric below is computed live
+from your own pool's recorded health-check data by the observability tools:
+
+- **"Show me pool stats"** (`show_pool_stats`) — counts, success rate, and
+  latency aggregates for your current pool.
+- **"Show me a latency report"** (`show_latency_report`) — fastest/slowest
+  ranking of your checked proxies.
+
+### How the metrics are defined
+
+| Metric | Definition |
+| --- | --- |
+| Success rate | `alive / (alive + dead)`, counting only proxies that have been health-checked at least once. Proxies never checked are excluded, and the value is `null` when no proxy in the pool has been checked yet. |
+| Latency (avg / min / max / median) | Aggregates over the `latency_ms` values recorded by health checks for proxies in your pool. |
+| Checked / unchecked | How many proxies have a recorded health-check result vs. how many have never been checked. |
+| Anonymity breakdown | Counts of your proxies by their most recently detected anonymity level (elite / anonymous / transparent / unknown). |
+
+To populate the data, run a health check first (e.g. "Check all proxies"),
+then ask for pool stats or a latency report to see your pool's real numbers.
 
 ## ⚠️ Security Considerations
 

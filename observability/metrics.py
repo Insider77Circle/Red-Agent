@@ -38,6 +38,12 @@ def register_metrics_tools(registry: ToolRegistry):
         dead = sum(1 for p in proxies if p.is_alive is False)
         unchecked = sum(1 for p in proxies if p.is_alive is None)
 
+        # Success rate: fraction of health-checked proxies that are alive.
+        # Only proxies with a recorded check result count; it is None when
+        # nothing in the pool has been checked yet.
+        checked = alive + dead
+        success_rate = round(alive / checked, 4) if checked else None
+
         # By protocol
         by_protocol: dict[str, int] = {}
         for p in proxies:
@@ -84,6 +90,8 @@ def register_metrics_tools(registry: ToolRegistry):
             "alive": alive,
             "dead": dead,
             "unchecked": unchecked,
+            "checked": checked,
+            "success_rate": success_rate,
             "by_protocol": by_protocol,
             "by_country": by_country,
             "by_anonymity": by_anonymity,

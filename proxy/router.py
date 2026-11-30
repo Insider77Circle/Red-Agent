@@ -15,6 +15,159 @@ from proxy.pool import ProxyPool
 
 ROTATION_FILE = Path(__file__).parent.parent / "data" / "rotation.json"
 
+# Local Tor SOCKS5 endpoint used as the optional final chain hop.
+TOR_HOST = "127.0.0.1"
+TOR_PORT = 9050
+TOR_CHAIN_ID = "tor-final-hop"
+
+
+async def _check_tor_availability(tor_host: str = TOR_HOST, tor_port: int = TOR_PORT) -> dict:
+    """
+    Check whether a real Tor SOCKS5 endpoint is reachable at tor_host:tor_port.
+    Verifies via check.torproject.org — a reachable SOCKS5 that is not Tor
+    returns status "available" with is_tor False and must not be treated as
+    a Tor hop.
+    """
+    tor_url = f"socks5://{tor_host}:{tor_port}"
+    try:
+        connector = ProxyConnector.from_url(tor_url)
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
+            async with session.get("https://check.torproject.org/api/ip") as resp:
+                data = await resp.json()
+                is_tor = data.get("IsTor", False)
+                ip = data.get("IP", "unknown")
+
+        return {
+            "status": "available",
+            "is_tor": is_tor,
+            "exit_ip": ip,
+            "tor_address": tor_url,
+            "message": "Tor is running and confirmed." if is_tor else "SOCKS5 is reachable but Tor not confirmed.",
+        }
+    except Exception as e:
+        return {
+            "status": "unavailable",
+            "error": str(e)[:200],
+            "message": f"Tor SOCKS5 not reachable at {tor_url}. Ensure Tor service is running.",
+        }
+
+
+def _tor_hop_dict(tor_host: str = TOR_HOST, tor_port: int = TOR_PORT) -> dict:
+    """Display dict representing the Tor final hop in a built chain."""
+    return {
+        "id": TOR_CHAIN_ID,
+        "address": f"{tor_host}:{tor_port}",
+        "protocol": "socks5",
+        "country": None,
+        "alive": True,
+        "latency_ms": None,
+        "anonymity": "tor",
+        "tags": ["tor", "final-hop"],
+        "source": "tor",
+        "sources": ["tor"],
+        "last_seen": None,
+    }
+
+
+async def _build_chain(
+    proxies: list[ProxyEntry],
+    chain_length: int = 2,
+    countries: list[str] | None = None,
+    protocols: list[str] | None = None,
+    tor_final_hop: bool = False,
+    tor_host: str = TOR_HOST,
+    tor_port: int = TOR_PORT,
+    tor_checker=None,
+) -> dict:
+    """
+    Core chain-building logic (pool-agnostic and testable).
+
+    Selects `chain_length` hops from `proxies` honoring per-hop country /
+    protocol preferences, ranked by latency. When `tor_final_hop` is set,
+    Tor availability is verified FIRST via `tor_checker` (defaults to
+    _check_tor_availability; injectable for tests) and the local Tor
+    SOCKS5 endpoint is appended as the last hop. If Tor is not available
+    and confirmed, the build fails with a clear error — there is no
+    silent fallback to a non-Tor chain.
+    """
+    if tor_final_hop:
+        checker = tor_checker or _check_tor_availability
+        tor_status = await checker(tor_host, tor_port)
+        if tor_status.get("status") != "available" or not tor_status.get("is_tor"):
+            detail = tor_status.get("message") or tor_status.get("error") or "Tor check failed."
+            return {
+                "status": "tor_unavailable",
+                "tor_final_hop": True,
+                "message": (
+                    f"Tor final hop requested but Tor is not available at "
+                    f"{tor_host}:{tor_port}: {detail} "
+                    "Chain NOT built — no silent fallback to a non-Tor chain."
+                ),
+            }
+
+    alive = [p for p in proxies if p.is_alive]
+    if not alive:
+        alive = list(proxies)
+
+    if len(alive) < chain_length:
+        return {
+            "status": "insufficient",
+            "available": len(alive),
+            "requested": chain_length,
+            "message": f"Need {chain_length} proxies but only {len(alive)} available.",
+        }
+
+    selected: list[ProxyEntry] = []
+    remaining = list(alive)
+
+    for i in range(chain_length):
+        candidates = remaining
+
+        # Apply country preference for this hop
+        if countries and i < len(countries):
+            country_filtered = [p for p in candidates if p.country and p.country.lower() == countries[i].lower()]
+            if country_filtered:
+                candidates = country_filtered
+
+        # Apply protocol preference for this hop
+        if protocols and i < len(protocols):
+            proto_filtered = [p for p in candidates if p.protocol.value == protocols[i]]
+            if proto_filtered:
+                candidates = proto_filtered
+
+        if not candidates:
+            candidates = remaining
+
+        # Pick best by latency
+        candidates.sort(key=lambda p: p.latency_ms or float("inf"))
+        pick = candidates[0]
+        selected.append(pick)
+        remaining = [p for p in remaining if p.id != pick.id]
+
+    chain = [p.to_display_dict() for p in selected]
+    chain_urls = [p.url for p in selected]
+
+    if tor_final_hop:
+        chain.append(_tor_hop_dict(tor_host, tor_port))
+        chain_urls.append(f"socks5://{tor_host}:{tor_port}")
+
+    result = {
+        "status": "chain_built",
+        "hops": len(chain),
+        "chain": chain,
+        "chain_urls": chain_urls,
+        "chain_proxy_ids": [p.id for p in selected],
+        "tor_final_hop": tor_final_hop,
+    }
+    if tor_final_hop:
+        result["message"] = (
+            f"Chain ends with the Tor SOCKS5 hop at {tor_host}:{tor_port}. To export it, call "
+            "export_chain with these chain_proxy_ids, tor_final_hop=true, and the same "
+            "tor_host/tor_port."
+        )
+    return result
+
 
 class RotationConfig:
     """Manages proxy rotation state."""
@@ -80,9 +233,12 @@ class SelectProxyParams(BaseModel):
 
 
 class BuildChainParams(BaseModel):
-    chain_length: int = Field(default=2, description="Number of hops in the chain")
+    chain_length: int = Field(default=2, description="Number of pool hops in the chain (a Tor final hop, if requested, is appended after these)")
     countries: list[str] = Field(default_factory=list, description="Preferred countries for hops (in order)")
     protocols: list[str] = Field(default_factory=list, description="Preferred protocols for hops (in order)")
+    tor_final_hop: bool = Field(default=False, description="Append the local Tor SOCKS5 endpoint as the final hop. Tor availability is verified first; the build fails if Tor is not running (no silent fallback).")
+    tor_host: str = Field(default="127.0.0.1", description="Tor SOCKS5 host")
+    tor_port: int = Field(default=9050, description="Tor SOCKS5 port")
 
 
 class ConfigureRotationParams(BaseModel):
@@ -152,60 +308,27 @@ def register_router_tools(registry: ToolRegistry):
 
     @registry.register(
         name="build_proxy_chain",
-        description="Build a multi-hop proxy chain from the pool. Prefers geographic diversity and alive proxies.",
+        description="Build a multi-hop proxy chain from the pool. Prefers geographic diversity and alive proxies. Optionally appends the local Tor SOCKS5 endpoint as the final hop (tor_final_hop) — Tor is verified first and the build fails if Tor is unavailable.",
         parameters_model=BuildChainParams,
     )
-    def build_proxy_chain(
+    async def build_proxy_chain(
         chain_length: int = 2,
         countries: list[str] | None = None,
         protocols: list[str] | None = None,
+        tor_final_hop: bool = False,
+        tor_host: str = "127.0.0.1",
+        tor_port: int = 9050,
     ) -> dict:
         pool = ProxyPool.load()
-        alive = [p for p in pool.proxies if p.is_alive]
-        if not alive:
-            alive = pool.proxies
-
-        if len(alive) < chain_length:
-            return {
-                "status": "insufficient",
-                "available": len(alive),
-                "requested": chain_length,
-                "message": f"Need {chain_length} proxies but only {len(alive)} available.",
-            }
-
-        selected: list[ProxyEntry] = []
-        remaining = list(alive)
-
-        for i in range(chain_length):
-            candidates = remaining
-
-            # Apply country preference for this hop
-            if countries and i < len(countries):
-                country_filtered = [p for p in candidates if p.country and p.country.lower() == countries[i].lower()]
-                if country_filtered:
-                    candidates = country_filtered
-
-            # Apply protocol preference for this hop
-            if protocols and i < len(protocols):
-                proto_filtered = [p for p in candidates if p.protocol.value == protocols[i]]
-                if proto_filtered:
-                    candidates = proto_filtered
-
-            if not candidates:
-                candidates = remaining
-
-            # Pick best by latency
-            candidates.sort(key=lambda p: p.latency_ms or float("inf"))
-            pick = candidates[0]
-            selected.append(pick)
-            remaining = [p for p in remaining if p.id != pick.id]
-
-        return {
-            "status": "chain_built",
-            "hops": len(selected),
-            "chain": [p.to_display_dict() for p in selected],
-            "chain_urls": [p.url for p in selected],
-        }
+        return await _build_chain(
+            pool.proxies,
+            chain_length=chain_length,
+            countries=countries,
+            protocols=protocols,
+            tor_final_hop=tor_final_hop,
+            tor_host=tor_host,
+            tor_port=tor_port,
+        )
 
     @registry.register(
         name="configure_rotation",
@@ -269,26 +392,4 @@ def register_router_tools(registry: ToolRegistry):
         tor_host: str = "127.0.0.1",
         tor_port: int = 9050,
     ) -> dict:
-        tor_url = f"socks5://{tor_host}:{tor_port}"
-        try:
-            connector = ProxyConnector.from_url(tor_url)
-            timeout = aiohttp.ClientTimeout(total=10)
-            async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
-                async with session.get("https://check.torproject.org/api/ip") as resp:
-                    data = await resp.json()
-                    is_tor = data.get("IsTor", False)
-                    ip = data.get("IP", "unknown")
-
-            return {
-                "status": "available",
-                "is_tor": is_tor,
-                "exit_ip": ip,
-                "tor_address": tor_url,
-                "message": "Tor is running and confirmed." if is_tor else "SOCKS5 is reachable but Tor not confirmed.",
-            }
-        except Exception as e:
-            return {
-                "status": "unavailable",
-                "error": str(e)[:200],
-                "message": f"Tor SOCKS5 not reachable at {tor_url}. Ensure Tor service is running.",
-            }
+        return await _check_tor_availability(tor_host, tor_port)

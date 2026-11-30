@@ -53,6 +53,7 @@ def register_analyzer_tools(registry: ToolRegistry):
             "content_injection": None,
             "overall_verdict": "PENDING",
             "issues": [],
+            "inconclusive_checks": [],
         }
 
         # 1. DNS Leak Test
@@ -60,13 +61,21 @@ def register_analyzer_tools(registry: ToolRegistry):
             dns_result = await _test_dns_leak(proxy)
             audit["dns_leak"] = {
                 "leak_detected": dns_result.get("leak_detected"),
+                "verdict": dns_result.get("verdict", "INCONCLUSIVE"),
                 "message": dns_result.get("message", ""),
                 "proxy_external_ip": dns_result.get("proxy_external_ip"),
+                "direct_dns_servers": dns_result.get("direct_dns_servers", []),
+                "proxy_dns_servers": dns_result.get("proxy_dns_servers", []),
             }
             if dns_result.get("leak_detected"):
                 audit["issues"].append("DNS leak detected")
+            elif dns_result.get("leak_detected") is None:
+                # No determination was possible — surface it; never let an
+                # unmeasured DNS path inherit a PASS.
+                audit["inconclusive_checks"].append("dns_leak")
         except Exception as e:
-            audit["dns_leak"] = {"error": str(e)[:200]}
+            audit["dns_leak"] = {"error": str(e)[:200], "verdict": "INCONCLUSIVE"}
+            audit["inconclusive_checks"].append("dns_leak")
 
         # 2. TLS Fingerprint Check
         try:
@@ -88,8 +97,10 @@ def register_analyzer_tools(registry: ToolRegistry):
                     "direct_error": direct.get("error"),
                     "proxy_error": via_proxy.get("error"),
                 }
+                audit["inconclusive_checks"].append("tls_fingerprint")
         except Exception as e:
-            audit["tls_fingerprint"] = {"error": str(e)[:200]}
+            audit["tls_fingerprint"] = {"error": str(e)[:200], "verdict": "INCONCLUSIVE"}
+            audit["inconclusive_checks"].append("tls_fingerprint")
 
         # 3. Content Injection Check
         try:
@@ -101,18 +112,31 @@ def register_analyzer_tools(registry: ToolRegistry):
             }
             if injection_result.get("content_modified"):
                 audit["issues"].append("Content injection detected")
+            elif injection_result.get("content_modified") is None:
+                audit["inconclusive_checks"].append("content_injection")
         except Exception as e:
-            audit["content_injection"] = {"error": str(e)[:200]}
+            audit["content_injection"] = {"error": str(e)[:200], "verdict": "INCONCLUSIVE"}
+            audit["inconclusive_checks"].append("content_injection")
 
-        # Overall verdict
-        if not audit["issues"]:
-            audit["overall_verdict"] = "PASS"
-            audit["summary"] = "All security checks passed. This proxy appears safe for general use."
-        else:
+        # Overall verdict: FAIL on any confirmed issue; INCONCLUSIVE if any
+        # check could not be determined (an unmeasured check is not a pass);
+        # PASS only when every check conclusively passed.
+        if audit["issues"]:
             audit["overall_verdict"] = "FAIL"
             audit["summary"] = (
                 f"Security issues found: {'; '.join(audit['issues'])}. "
                 "This proxy should NOT be used for sensitive traffic."
             )
+        elif audit["inconclusive_checks"]:
+            audit["overall_verdict"] = "INCONCLUSIVE"
+            audit["summary"] = (
+                "No confirmed security issues, but the following check(s) could "
+                f"not be determined: {', '.join(audit['inconclusive_checks'])}. "
+                "An inconclusive audit is NOT a pass — re-run the audit or "
+                "verify those checks manually before sensitive use."
+            )
+        else:
+            audit["overall_verdict"] = "PASS"
+            audit["summary"] = "All security checks passed. This proxy appears safe for general use."
 
         return audit
